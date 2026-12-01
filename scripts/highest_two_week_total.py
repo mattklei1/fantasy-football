@@ -101,9 +101,48 @@ def main() -> int:
                 pairs.append((score + next_score, season_id, team_pk, name, week, score, next_score))
 
         pairs.sort(key=lambda p: p[0], reverse=True)
+
+        def _result(season_id: int, week: int, team_pk: int) -> str:
+            row = conn.execute(
+                """
+                SELECT home_team_pk, away_team_pk, home_score, away_score, completed
+                FROM matchups
+                WHERE season_id = ? AND week = ? AND (home_team_pk = ? OR away_team_pk = ?)
+                """,
+                (season_id, week, team_pk, team_pk),
+            ).fetchone()
+            if row is None:
+                return "bye"
+            home_pk, away_pk, home_score, away_score, completed = row
+            if home_score is None or away_score is None:
+                return "in-progress" if not completed else "unknown"
+            mine, theirs = (home_score, away_score) if team_pk == home_pk else (away_score, home_score)
+            if mine > theirs:
+                return "W"
+            if mine < theirs:
+                return "L"
+            return "T"
+
+        def _owner(team_pk: int) -> str:
+            rows = conn.execute(
+                """
+                SELECT m.display_name, m.first_name, m.last_name
+                FROM team_owners o JOIN managers m ON m.manager_id = o.manager_id
+                WHERE o.team_pk = ?
+                """,
+                (team_pk,),
+            ).fetchall()
+            names = [r[0] or f"{r[1]} {r[2]}" for r in rows]
+            return ", ".join(names) if names else "(unknown)"
+
         print("\n=== Top 10 highest 2-consecutive-week totals, all-time ===")
         for total, season_id, team_pk, name, week, score1, score2 in pairs[:10]:
-            print(f"  {total:.2f} - Season {season_id} Weeks {week}-{week+1}: {name} ({score1:.2f} + {score2:.2f})")
+            r1, r2 = _result(season_id, week, team_pk), _result(season_id, week + 1, team_pk)
+            owner = _owner(team_pk)
+            print(
+                f"  {total:.2f} - Season {season_id} Weeks {week}-{week+1}: {name} (owner={owner}) "
+                f"({score1:.2f} [{r1}] + {score2:.2f} [{r2}])"
+            )
 
     return 0
 
