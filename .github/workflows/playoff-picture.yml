@@ -1,0 +1,26 @@
+name: Playoff Picture (current season)
+
+# Manual-only, one-off analysis tool (scripts/playoff_picture.py) -
+# no schedule trigger, never runs unless explicitly dispatched. Read-only:
+# does its own temp-DB ingest for the current season only, never touches
+# the deployed app's data or posts anywhere.
+on:
+  workflow_dispatch: {}
+
+jobs:
+  playoff-picture:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install -r requirements.txt
+      - name: Compute current playoff picture
+        env:
+          LEAGUE_ID: ${{ secrets.LEAGUE_ID }}
+          ESPN_S2: ${{ secrets.ESPN_S2 }}
+          SWID: ${{ secrets.SWID }}
+          CURRENT_SEASON: ${{ secrets.CURRENT_SEASON }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python scripts/playoff_picture.py
