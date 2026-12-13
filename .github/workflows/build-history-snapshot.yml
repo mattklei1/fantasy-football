@@ -1,0 +1,45 @@
+name: Build History Snapshot
+
+# Manual-only (scripts/build_history_snapshot.py). Run this once now,
+# then again whenever a season's playoffs just finished (that season
+# becomes part of the permanently-frozen snapshot from then on) - NOT
+# on a schedule, since completed-season history doesn't change day to
+# day the way the other snapshot workflows' live data does.
+#
+# Commits the resulting DB file straight to main via plain git (not
+# github_sync's Contents-API helper, which is a poor fit for a
+# multi-megabyte binary file) - this workflow already has a full local
+# git checkout to commit from.
+on:
+  workflow_dispatch: {}
+
+permissions:
+  contents: write
+
+jobs:
+  build-snapshot:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install -r requirements.txt
+      - name: Build history snapshot
+        env:
+          LEAGUE_ID: ${{ secrets.LEAGUE_ID }}
+          ESPN_S2: ${{ secrets.ESPN_S2 }}
+          SWID: ${{ secrets.SWID }}
+          CURRENT_SEASON: ${{ secrets.CURRENT_SEASON }}
+        run: python scripts/build_history_snapshot.py
+      - name: Commit snapshot if changed
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add history_snapshot/league_history.db
+          if git diff --cached --quiet; then
+            echo "No changes to the snapshot - nothing to commit."
+          else
+            git commit -m "Update history snapshot"
+            git push
+          fi

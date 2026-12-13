@@ -25,8 +25,11 @@ Reuses fantasy_football.history_data.get_hall_of_fame() UNCHANGED (the
 same real per-manager career stats the app's own History page shows) -
 this script only adds the ranking weights on top.
 
-Builds a throwaway full-history temp DB, same pattern as
-scripts/highest_two_week_total.py (2015-present, read-only).
+Restores the committed, frozen full-history snapshot (history_snapshot/
+league_history.db - see fantasy_football/history_snapshot.py) instead
+of re-ingesting every season from ESPN, then live-ingests only the
+current season on top - a single-season ESPN fetch instead of a
+12-season one.
 
 Usage: python scripts/goat_ranking.py
 """
@@ -34,17 +37,14 @@ from __future__ import annotations
 
 import sqlite3
 import sys
-import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from fantasy_football import db, history_data
+from fantasy_football import db, history_data, history_snapshot
 from fantasy_football.espn_client import ESPNClient
 from fantasy_football.ingest import ingest_season
 from fantasy_football.metrics.pipeline import compute_and_store_season_metrics
-
-SEASONS = list(range(2015, 2027))
 
 WEIGHT_CHAMPIONSHIP = 5
 WEIGHT_FINALS_NON_CHAMP = 2
@@ -56,19 +56,15 @@ WEIGHT_LAST_PLACE = -2
 
 def main() -> int:
     client = ESPNClient()
+    current_season = client.credentials.current_season
 
-    with tempfile.TemporaryDirectory() as tmp_dir:
-        db.DB_PATH = Path(tmp_dir) / "league.db"
-        conn = sqlite3.connect(db.DB_PATH)
-        db.init_db(conn)
+    with history_snapshot.restore() as db_path:
+        db.DB_PATH = db_path
+        conn = sqlite3.connect(db_path)
 
-        for season in SEASONS:
-            try:
-                print(f"Ingesting season {season}...")
-                ingest_season(conn, client, season, log=print)
-                compute_and_store_season_metrics(conn, season)
-            except Exception as exc:  # noqa: BLE001
-                print(f"[warn] season {season}: {exc}")
+        print(f"Ingesting current season {current_season}...")
+        ingest_season(conn, client, current_season, log=print)
+        compute_and_store_season_metrics(conn, current_season)
 
         hof = history_data.get_hall_of_fame()
         if hof.empty:
