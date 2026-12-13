@@ -81,12 +81,28 @@ def main() -> int:
         hof["career_win_pct"] = (hof["total_wins"] + 0.5 * hof["total_ties"]) / safe_games
         hof["finals_non_champ"] = hof["finals_appearances"] - hof["championships"]
 
+        # career_points_for_pct (each season's percentile-within-field,
+        # averaged across a career) naturally regresses toward 0.5 for
+        # most managers - a career average of a per-season percentile
+        # behaves like a sample mean, so by the time 10-12 seasons are
+        # averaged together nearly everyone lands in a tight 0.4-0.65
+        # band even though the league's real scoring talent gap is much
+        # wider (user feedback: "40 to 60 is too narrow"). Min-max
+        # rescaling it across just this league's managers (worst -> 0,
+        # best -> 1) stretches that real gap back out to use the FULL
+        # weight range, rather than the raw percentile wasting most of
+        # WEIGHT_POINTS_FOR_PCT's 10 points on a difference that never
+        # actually spans more than ~0.35 either way.
+        pf_pct_min = hof["career_points_for_pct"].min()
+        pf_pct_max = hof["career_points_for_pct"].max()
+        hof["pf_pct_rescaled"] = (hof["career_points_for_pct"] - pf_pct_min) / (pf_pct_max - pf_pct_min)
+
         hof["goat_score"] = (
             WEIGHT_CHAMPIONSHIP * hof["championships"]
             + WEIGHT_FINALS_NON_CHAMP * hof["finals_non_champ"]
             + WEIGHT_PLAYOFF_APPEARANCE * hof["playoff_appearances"]
             + WEIGHT_WIN_PCT * hof["career_win_pct"]
-            + WEIGHT_POINTS_FOR_PCT * hof["career_points_for_pct"]
+            + WEIGHT_POINTS_FOR_PCT * hof["pf_pct_rescaled"]
             + WEIGHT_LAST_PLACE * hof["last_place_finishes"]
         )
 
@@ -100,7 +116,7 @@ def main() -> int:
                 f"finals={r.finals_appearances} | playoff_apps={r.playoff_appearances} | "
                 f"career_record={r.total_wins}-{r.reg_losses + r.playoff_losses}-{r.total_ties} "
                 f"(win%={r.career_win_pct*100:.1f}%) | "
-                f"PF_pct={r.career_points_for_pct*100:.1f}% | "
+                f"PF_pct={r.career_points_for_pct*100:.1f}% (rescaled={r.pf_pct_rescaled*100:.1f}%) | "
                 f"last_place={r.last_place_finishes} | seasons={r.seasons_played}"
             )
 
