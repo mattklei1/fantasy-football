@@ -193,7 +193,7 @@ def get_all_team_weeks() -> pd.DataFrame:
 
 
 @st.cache_data(ttl=300)
-def get_hall_of_fame() -> pd.DataFrame:
+def get_hall_of_fame(seasons: list[int] | None = None) -> pd.DataFrame:
     """One row per manager: championships, finals/playoff appearances,
     career record split into regular-season vs. playoff (see
     REAL_PLAYOFF_MATCHUP_TYPES above), career points for/against (raw -
@@ -208,15 +208,24 @@ def get_hall_of_fame() -> pd.DataFrame:
     NOT counted in playoff_wins/losses/ties, a bye isn't a game played),
     and `last_place_finishes` (regular-season standing only - see the
     dedicated comment above its computation for why that's NOT the same
-    as `teams.final_standing`)."""
+    as `teams.final_standing`).
+
+    `seasons`: optional allowlist of season_ids to restrict EVERY query
+    below to (e.g. a "last N years" view) - None (the default,
+    unchanged for the History page) spans all of history, same as
+    before this parameter existed."""
     conn = dd.get_connection()
+    season_filter = ""
+    if seasons is not None:
+        ids = ",".join(str(int(s)) for s in seasons)  # internal season ids only, never user input - safe to inline
+        season_filter = f" AND t.season_id IN ({ids})"
 
     teams_query = f"""
         SELECT t.season_id, t.team_name, t.points_for, t.points_against,
                t.final_standing, t_mgr.manager_id, {db.manager_full_name_sql('t_mgr')} AS manager_name
         FROM teams t
         {_primary_manager_sql('t')}
-        WHERE t_mgr.manager_id IS NOT NULL
+        WHERE t_mgr.manager_id IS NOT NULL{season_filter}
     """
     teams = pd.read_sql_query(teams_query, conn)
     if teams.empty:
@@ -245,7 +254,7 @@ def get_hall_of_fame() -> pd.DataFrame:
         FROM matchups m
         JOIN teams t ON t.id IN (m.home_team_pk, m.away_team_pk)
         {_primary_manager_sql('t')}
-        WHERE m.completed = 1 AND t_mgr.manager_id IS NOT NULL
+        WHERE m.completed = 1 AND t_mgr.manager_id IS NOT NULL{season_filter.replace('t.season_id', 'm.season_id')}
         """,
         conn,
     )
@@ -276,7 +285,7 @@ def get_hall_of_fame() -> pd.DataFrame:
         FROM metrics_weekly m
         JOIN teams t ON t.id = m.team_pk
         {_primary_manager_sql('t')}
-        WHERE m.ppg_percentile IS NOT NULL AND t_mgr.manager_id IS NOT NULL
+        WHERE m.ppg_percentile IS NOT NULL AND t_mgr.manager_id IS NOT NULL{season_filter.replace('t.season_id', 'm.season_id')}
         """,
         conn,
     )
@@ -335,7 +344,7 @@ def get_hall_of_fame() -> pd.DataFrame:
     byes = pd.read_sql_query(
         f"SELECT pb.season_id, pb.week, t_mgr.manager_id FROM playoff_byes pb "
         f"JOIN teams t ON t.id = pb.team_pk {_primary_manager_sql('t')} "
-        f"WHERE t_mgr.manager_id IS NOT NULL",
+        f"WHERE t_mgr.manager_id IS NOT NULL{season_filter.replace('t.season_id', 'pb.season_id')}",
         conn,
     )
     if not byes.empty:
@@ -365,7 +374,7 @@ def get_hall_of_fame() -> pd.DataFrame:
         JOIN seasons s ON s.season_id = m.season_id
         JOIN teams t ON t.id = m.team_pk
         {_primary_manager_sql('t')}
-        WHERE m.week = s.reg_season_count AND t_mgr.manager_id IS NOT NULL
+        WHERE m.week = s.reg_season_count AND t_mgr.manager_id IS NOT NULL{season_filter.replace('t.season_id', 'm.season_id')}
         """,
         conn,
     )

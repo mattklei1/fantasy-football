@@ -1,0 +1,21 @@
+name: GOAT Ranking (last 6 seasons)
+
+on:
+  workflow_dispatch: {}
+
+jobs:
+  goat-ranking-recent:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install -r requirements.txt
+      - name: Compute last-6-season GOAT ranking
+        env:
+          LEAGUE_ID: ${{ secrets.LEAGUE_ID }}
+          ESPN_S2: ${{ secrets.ESPN_S2 }}
+          SWID: ${{ secrets.SWID }}
+          CURRENT_SEASON: ${{ secrets.CURRENT_SEASON }}
+        run: python scripts/goat_ranking_recent.py
