@@ -299,7 +299,16 @@ def get_hall_of_fame() -> pd.DataFrame:
     agg = teams.groupby(["manager_id", "manager_name"]).agg(
         seasons_played=("season_id", "nunique"),
         championships=("final_standing", lambda s: int((s == 1).sum())),
-        finals_appearances=("final_standing", lambda s: int((s <= 2).sum())),
+        # final_standing == 0 is ESPN's placeholder for "not decided yet"
+        # (every team in the current in-progress season reports 0 until
+        # its playoffs actually finish) - `s <= 2` without excluding it
+        # was counting every manager's CURRENT, unfinished season as a
+        # top-2/"finals" finish (found via a real inflated count: Max
+        # Coffey showing 4 finals appearances when only 3 seasons - 2017,
+        # 2018, 2022 - actually finished top-2; his and everyone else's
+        # 2026 row had final_standing=0, which `<= 2` let straight
+        # through). `championships` above is unaffected (0 != 1).
+        finals_appearances=("final_standing", lambda s: int(((s <= 2) & (s > 0)).sum())),
         career_points_for=("points_for", "sum"),
         career_points_against=("points_against", "sum"),
         career_points_for_pct=("points_for_pct", "mean"),
