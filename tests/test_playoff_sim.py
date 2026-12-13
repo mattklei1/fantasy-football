@@ -17,6 +17,7 @@ from fantasy_football.metrics.playoff_sim import (
     rank_teams,
     shrink_expected_score,
     simulate_bracket_once,
+    simulate_pf_race,
     simulate_season,
 )
 from fantasy_football.metrics.win_probability import MIN_STDEV
@@ -181,6 +182,46 @@ def test_simulate_season_deterministic_when_no_games_remain():
     # never crack a 6-of-8 playoff field ahead of the 6 teams with a
     # better real record - also fully deterministic already
     assert result.loc[1, "playoff_pct"] == pytest.approx(0.0)
+
+
+def test_simulate_pf_race_deterministic_when_no_games_remain():
+    team_state = _toy_team_state(n_teams=8)
+    remaining = pd.DataFrame(columns=["week", "home_team_pk", "away_team_pk"])
+    result = simulate_pf_race(team_state, remaining, n_sims=500, rng=np.random.default_rng(0)).set_index("team_pk")
+
+    # 0 games left to simulate - final points_for is already fully
+    # determined, must match the real current value exactly for every team
+    for i in range(8):
+        expected = 2800.0 if i == 0 else (100.0 * i)
+        assert result.loc[i, "current_points_for"] == pytest.approx(expected)
+        assert result.loc[i, "mean_final_points_for"] == pytest.approx(expected)
+
+    # team 0's real points_for (2800) towers over every other team's
+    # (<=700) - must be a lock to win the race, not just "usually"
+    assert result.loc[0, "pf_race_win_pct"] == pytest.approx(1.0)
+    assert result.loc[7, "pf_race_win_pct"] == pytest.approx(0.0)
+
+
+def test_simulate_pf_race_splits_credit_on_an_exact_tie():
+    # two teams tied for the real points_for lead, 0 games left - each
+    # trial is a dead-even tie between them, so credit must split 50/50
+    # rather than arbitrarily favoring one
+    team_state = pd.DataFrame(
+        {
+            "team_pk": [0, 1],
+            "season_ppg": [100.0, 100.0],
+            "last3_ppg": [100.0, 100.0],
+            "score_stdev": [MIN_STDEV, MIN_STDEV],
+            "matchup_wins": [7, 7], "matchup_losses": [7, 7], "matchup_ties": [0, 0],
+            "median_wins": [7, 7], "median_losses": [7, 7], "median_ties": [0, 0],
+            "points_for": [1000.0, 1000.0],
+        }
+    )
+    remaining = pd.DataFrame(columns=["week", "home_team_pk", "away_team_pk"])
+    result = simulate_pf_race(team_state, remaining, n_sims=200, rng=np.random.default_rng(0)).set_index("team_pk")
+
+    assert result.loc[0, "pf_race_win_pct"] == pytest.approx(0.5)
+    assert result.loc[1, "pf_race_win_pct"] == pytest.approx(0.5)
 
 
 def test_simulate_season_rejects_unsupported_playoff_team_count():

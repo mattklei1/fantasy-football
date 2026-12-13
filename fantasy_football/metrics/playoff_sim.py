@@ -504,3 +504,93 @@ def simulate_season(
             "championship_pct": championship_count / n_sims,
         }
     )
+
+
+def simulate_pf_race(
+    team_state: pd.DataFrame,
+    remaining_matchups: pd.DataFrame,
+    n_sims: int = DEFAULT_N_SIMS,
+    rng: np.random.Generator | None = None,
+    shrinkage_games_played: np.ndarray | None = None,
+    shrinkage_prior: np.ndarray | None = None,
+    current_week_live_projection: np.ndarray | None = None,
+) -> pd.DataFrame:
+    """Sibling to simulate_season() for a single question that function
+    doesn't answer: who ends the REGULAR SEASON with the most total
+    points scored (the "points-for race" - a common separate league side
+    bet, orthogonal to who makes the playoffs). Reuses the identical
+    score-projection methodology (Roster-Strength-driven shrinkage_prior
+    held fixed all season, the same small current-week live nudge, the
+    same early-season dampening) - just without simulate_season()'s
+    matchup win/loss tracking or playoff-bracket simulation, neither of
+    which this question needs. Kept as a separate function rather than
+    extending simulate_season()'s return shape, so every existing caller
+    of that function (Playoff Odds page, Weekly Recap) is untouched.
+
+    Returns team_pk, current_points_for (team_state's real value as of
+    right now), mean_final_points_for (average simulated end-of-regular-
+    season total), pf_race_win_pct (fraction of trials where this team
+    has the single highest final total - ties split credit equally)."""
+    rng = rng if rng is not None else np.random.default_rng()
+    team_pks = team_state["team_pk"].tolist()
+    n_teams = len(team_pks)
+
+    raw_expected = expected_score(team_state["season_ppg"].to_numpy(), team_state["last3_ppg"].to_numpy())
+    real_games_played = (
+        team_state["matchup_wins"] + team_state["matchup_losses"] + team_state["matchup_ties"]
+    ).to_numpy(dtype=float)
+    games_played = (
+        np.asarray(shrinkage_games_played, dtype=float) if shrinkage_games_played is not None else real_games_played
+    )
+    if shrinkage_prior is not None:
+        dampened_prior = dampen_prior_spread(np.asarray(shrinkage_prior, dtype=float), games_played)
+        prior = dampened_prior[:, None]
+    else:
+        prior = float(team_state["season_ppg"].mean())
+    stdev = team_state["score_stdev"].to_numpy()
+
+    current_points_for = team_state["points_for"].to_numpy(dtype=float)
+    points_for = np.tile(current_points_for[:, None], n_sims)
+    sim_games_played = np.tile(games_played[:, None], n_sims).astype(float)
+    sim_avg_games_played = np.tile(real_games_played[:, None], n_sims).astype(float)
+    sim_points_for = np.tile(current_points_for[:, None], n_sims)
+
+    if shrinkage_prior is not None:
+        base_week_expected = np.tile(dampened_prior[:, None], n_sims)
+    else:
+        base_week_expected = shrink_expected_score(raw_expected[:, None], sim_games_played, prior)
+
+    week_expected = base_week_expected
+    if current_week_live_projection is not None:
+        live = np.asarray(current_week_live_projection, dtype=float)[:, None]
+        week_expected = (1 - CURRENT_WEEK_LIVE_WEIGHT) * week_expected + CURRENT_WEEK_LIVE_WEIGHT * live
+    first_remaining_week = True
+
+    for week in sorted(remaining_matchups["week"].unique()):
+        if not first_remaining_week:
+            if shrinkage_prior is not None:
+                week_expected = base_week_expected
+            else:
+                running_season_ppg = sim_points_for / sim_avg_games_played
+                week_expected = shrink_expected_score(running_season_ppg, sim_games_played, prior)
+        first_remaining_week = False
+
+        week_scores = rng.normal(loc=week_expected, scale=stdev[:, None], size=(n_teams, n_sims))
+        week_scores = np.clip(week_scores, 0, None)
+        points_for += week_scores
+        sim_points_for += week_scores
+        sim_games_played += 1
+        sim_avg_games_played += 1
+
+    max_per_trial = points_for.max(axis=0)
+    is_winner = points_for == max_per_trial[None, :]
+    win_credit = is_winner / is_winner.sum(axis=0)  # split a tied trial's credit evenly
+
+    return pd.DataFrame(
+        {
+            "team_pk": team_pks,
+            "current_points_for": current_points_for,
+            "mean_final_points_for": points_for.mean(axis=1),
+            "pf_race_win_pct": win_credit.sum(axis=1) / n_sims,
+        }
+    )

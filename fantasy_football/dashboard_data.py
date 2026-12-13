@@ -426,6 +426,68 @@ def get_playoff_simulation(season: int) -> pd.DataFrame:
     return merged.sort_values("championship_pct", ascending=False).reset_index(drop=True)
 
 
+@st.cache_data(ttl=300)
+def get_pf_race_simulation(season: int) -> pd.DataFrame:
+    """Monte Carlo points-for-race odds (see metrics/playoff_sim.
+    simulate_pf_race) - one row per team: current_points_for,
+    mean_final_points_for, pf_race_win_pct. Same Roster-Strength-driven
+    setup as get_playoff_simulation() (shrinkage prior + current-week
+    live nudge), just answering "who ends the season with the most
+    points" instead of the playoff bracket. Empty if no regular-season
+    week has completed yet this season."""
+    from .metrics import loaders as metric_loaders
+    from .metrics.playoff_sim import simulate_pf_race
+
+    meta = get_season_meta(season)
+    if not meta:
+        return pd.DataFrame()
+
+    conn = get_connection()
+    team_state, remaining_matchups = metric_loaders.load_playoff_sim_state(conn, season)
+    if team_state.empty:
+        return pd.DataFrame()
+
+    shrinkage_prior = None
+    current_week_live_projection = None
+    current_week = meta.get("current_week")
+    position_slot_counts_json = meta.get("position_slot_counts")
+    if current_week and position_slot_counts_json:
+        from . import roster_strength_snapshots
+
+        position_slot_counts = json.loads(position_slot_counts_json)
+        prior_series = roster_strength_snapshots.get_smoothed_prior(
+            conn, season, current_week, position_slot_counts, meta["reg_season_count"]
+        )
+        if not prior_series.empty:
+            reindexed = prior_series.reindex(team_state["team_pk"])
+            if not reindexed.isna().any():
+                shrinkage_prior = reindexed.to_numpy()
+
+        if not remaining_matchups.empty and remaining_matchups["week"].min() == current_week:
+            optimal_points = metric_loaders.load_optimal_lineup_points(
+                conn, season, current_week, position_slot_counts
+            )
+            if not optimal_points.empty:
+                reindexed_optimal = optimal_points.reindex(team_state["team_pk"])
+                if not reindexed_optimal.isna().any():
+                    current_week_live_projection = reindexed_optimal.to_numpy()
+
+    result = simulate_pf_race(
+        team_state,
+        remaining_matchups,
+        shrinkage_prior=shrinkage_prior,
+        current_week_live_projection=current_week_live_projection,
+    )
+
+    teams_query = f"""
+        SELECT t.id AS team_pk, t.team_name, {_manager_name_sql()} AS manager_name
+        FROM teams t {_team_manager_join_sql()} WHERE t.season_id = ?
+    """
+    teams_df = pd.read_sql_query(teams_query, get_connection(), params=(season,))
+    merged = result.merge(teams_df, on="team_pk", how="left")
+    return merged.sort_values("pf_race_win_pct", ascending=False).reset_index(drop=True)
+
+
 def team_stdev_map(season: int) -> dict[int, float]:
     scores = get_team_weekly_scores(season)
     if scores.empty:
