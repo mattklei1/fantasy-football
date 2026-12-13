@@ -92,8 +92,8 @@ def main() -> int:
 
         ranked = hof.sort_values("goat_score", ascending=False).reset_index(drop=True)
 
-        print("\n=== ALL-TIME GOAT RANKING (top 10 shown) ===")
-        for i, r in ranked.head(10).iterrows():
+        print(f"\n=== ALL-TIME GOAT RANKING (all {len(ranked)} managers) ===")
+        for i, r in ranked.iterrows():
             print(
                 f"  #{i+1} {r.manager_name}: score={r.goat_score:.2f} | "
                 f"championships={r.championships} ({r.championship_years}) | "
