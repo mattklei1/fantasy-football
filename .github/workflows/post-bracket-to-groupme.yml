@@ -1,0 +1,19 @@
+name: Post Bracket To GroupMe
+
+on:
+  workflow_dispatch: {}
+
+jobs:
+  post-bracket:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install -r requirements.txt
+      - name: Post bracket to GroupMe
+        env:
+          GROUPME_BOT_ID: ${{ secrets.GROUPME_BOT_ID }}
+          GROUPME_ACCESS_TOKEN: ${{ secrets.GROUPME_ACCESS_TOKEN }}
+        run: python scripts/post_bracket_to_groupme.py
