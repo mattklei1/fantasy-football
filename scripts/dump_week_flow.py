@@ -49,6 +49,21 @@ def main() -> int:
                 teams_in_play |= {p.proTeam for p in lineup if p.slot_position not in ("BE", "IR")}
         out["matchups"].append(m)
     out["teams_in_play"] = sorted(teams_in_play)
+    nxt = []
+    for bs in league.box_scores(league.current_week):
+        row = {}
+        for side in ("home", "away"):
+            team = getattr(bs, f"{side}_team")
+            lineup = getattr(bs, f"{side}_lineup")
+            row[side] = {
+                "team": getattr(team, "team_name", str(team)) if team else None,
+                "score": getattr(bs, f"{side}_score"),
+                "proj": sum((p.projected_points or 0) for p in lineup if p.slot_position not in ("BE", "IR")),
+            }
+        nxt.append(row)
+    out["current_week"] = league.current_week
+    out["current_matchups"] = nxt
+    out["standings"] = [(t.team_name, t.wins, t.losses, t.points_for, t.standing) for t in league.standings()]
 
     # regular season week -> ESPN scoreboard week number (regular season type 2)
     sb = get(f"{SITE}/scoreboard?seasontype=2&week={week}")
