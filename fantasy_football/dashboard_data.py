@@ -172,6 +172,16 @@ def get_matchups_for_week(season: int, week: int) -> pd.DataFrame:
 
 
 @st.cache_data(ttl=60)
+def get_max_matchup_week(season: int) -> int | None:
+    """Latest week with any matchup row in the DB - includes playoff
+    weeks once ingested (ingest_season pulls every week through the real
+    current week), unlike reg_season_count."""
+    conn = get_connection()
+    row = conn.execute("SELECT MAX(week) AS w FROM matchups WHERE season_id = ?", (season,)).fetchone()
+    return row["w"] if row and row["w"] is not None else None
+
+
+@st.cache_data(ttl=60)
 def get_team_weekly_scores(season: int) -> pd.DataFrame:
     """Regular-season completed scores per team - used for stdev and the
     fun Luck-page callouts (highest score in a loss, etc)."""

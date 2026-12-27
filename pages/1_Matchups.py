@@ -25,11 +25,38 @@ meta = dd.get_season_meta(season)
 reg_season_count = meta.get("reg_season_count") or 1
 current_week = meta.get("current_week") or 1
 
+
+def playoff_round_label(season_id: int, week: int) -> str:
+    """Quarterfinals/Semifinals/Finals instead of a raw week number - the
+    standard 6-team, top-2-seed-bye, 3-week ESPN playoff bracket shape.
+    Falls back to a raw week number if a season's real reg_season_count
+    doesn't line up with that shape (e.g. a different playoff format)."""
+    reg_count = dd.get_season_meta(season_id).get("reg_season_count")
+    if not reg_count:
+        return f"Wk{week}"
+    round_num = week - reg_count
+    return {1: "Quarterfinals", 2: "Semifinals", 3: "Finals"}.get(round_num, f"Playoff Wk{week}")
+
+
 st.title("Matchups")
 
+# Regular season PLUS any playoff weeks already in the DB (ingest_season
+# pulls every week up to the real current week, so the quarterfinals show
+# up once played and the semifinals/finals once they become the current
+# week) - future playoff weeks aren't scheduled matchups yet, so they
+# aren't offered (see ingest_future_schedule's note on why).
+last_week = max(reg_season_count, dd.get_max_matchup_week(season) or 0)
+week_options = list(range(1, last_week + 1))
+
+
+def _week_label(w: int) -> str:
+    return str(w) if w <= reg_season_count else f"{w} - {playoff_round_label(season, w)}"
+
+
 week = st.selectbox(
-    "Week", options=list(range(1, reg_season_count + 1)), index=min(current_week, reg_season_count) - 1
+    "Week", options=week_options, index=min(max(current_week, 1), last_week) - 1, format_func=_week_label
 )
+is_playoff_week = week > reg_season_count
 
 matchups = dd.get_matchups_for_week(season, week)
 latest_metrics_week = dd.get_latest_metrics_week(season)
@@ -72,18 +99,6 @@ def team_context_line(team_pk: int) -> str:
     )
 
 
-def playoff_round_label(season_id: int, week: int) -> str:
-    """Quarterfinals/Semifinals/Finals instead of a raw week number - the
-    standard 6-team, top-2-seed-bye, 3-week ESPN playoff bracket shape.
-    Falls back to a raw week number if a season's real reg_season_count
-    doesn't line up with that shape (e.g. a different playoff format)."""
-    reg_count = dd.get_season_meta(season_id).get("reg_season_count")
-    if not reg_count:
-        return f"Wk{week}"
-    round_num = week - reg_count
-    return {1: "Quarterfinals", 2: "Semifinals", 3: "Finals"}.get(round_num, f"Playoff Wk{week}")
-
-
 def render_last_meetings(home_pk: int, away_pk: int, home_name: str, away_name: str) -> None:
     """Last 5 head-to-head meetings between these two teams' MANAGERS
     (not team_pk, which resets every season - a rivalry spans team-name
@@ -120,6 +135,8 @@ def render_last_meetings(home_pk: int, away_pk: int, home_name: str, away_name: 
 
 
 is_final_week = latest_metrics_week is not None and week <= latest_metrics_week
+if is_playoff_week and not is_final_week and bool(matchups["completed"].all()):
+    is_final_week = True
 # A real, verified ESPN API quirk (checked directly against the installed
 # espn_api library, 2026-09-13): league.box_scores(week) for any week
 # PAST the real current week silently returns the CURRENT week's box
@@ -147,7 +164,7 @@ for _, m in matchups.iterrows():
     team_name_by_pk[m["home_team_pk"]] = m["home_team_name"].strip()
     team_name_by_pk[m["away_team_pk"]] = m["away_team_name"].strip()
 
-if meta.get("median_scoring") and not is_final_week and not is_future_week and not live_error and live_by_team:
+if meta.get("median_scoring") and not is_playoff_week and not is_final_week and not is_future_week and not live_error and live_by_team:
     # Median (top-half) bonus cutline: rank every team by CURRENT
     # projected score (not raw score-so-far, same reasoning as the rest
     # of this page). Shows ALL teams (not just the 3 nearest the
@@ -200,7 +217,7 @@ if meta.get("median_scoring") and not is_final_week and not is_future_week and n
                 "score as a bell curve centered on its live projection, using that team's own real "
                 "scoring volatility this season."
             )
-elif meta.get("median_scoring") and is_final_week:
+elif meta.get("median_scoring") and not is_playoff_week and is_final_week:
     # Same Median Cutline widget for an ALREADY-COMPLETED week - real
     # final scores, a real final cutline, no more modeling to do (user,
     # 2026-09-16: "keep the median cutline for historical weeks" - this
